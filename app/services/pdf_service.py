@@ -235,6 +235,10 @@ class PdfService:
         return top
 
     # -- blocks -------------------------------------------------------------
+    def _measure(self, text: str, font: str, size: float) -> float:
+        disp = shape(str(text or ""))
+        return pdfmetrics.stringWidth(disp, _font_for(disp, font), size)
+
     def _header(self, c: canvas.Canvas, data: DocumentData) -> float:
         # Top accent strip + hairline.
         c.setFillColor(HexColor(ACCENT))
@@ -242,11 +246,11 @@ class PdfService:
         c.setFillColor(HexColor(NAVY))
         c.rect(0, PAGE_H - self.TOP_BAR - 2.5, PAGE_W, 2.5, fill=1, stroke=0)
 
-        top = 30
-        # Logo (left) --------------------------------------------------------
-        logo_size = 60
+        top = 18
+        logo_size = 52
+        logo_top = top
         logo_x = self.left
-        logo_y = PAGE_H - top - logo_size
+        logo_y = PAGE_H - logo_top - logo_size
         drawn_logo = False
         if data.logo_path and Path(data.logo_path).exists():
             try:
@@ -257,7 +261,7 @@ class PdfService:
                     width=logo_size,
                     height=logo_size,
                     preserveAspectRatio=True,
-                    anchor="c",
+                    anchor="sw",
                     mask="auto",
                 )
                 drawn_logo = True
@@ -269,49 +273,90 @@ class PdfService:
             c.setLineWidth(1)
             c.roundRect(logo_x, logo_y, logo_size, logo_size, 10, fill=1, stroke=1)
             self._text(
-                c, "الشعار", logo_x + logo_size / 2, top + 22, 10, FONT_REGULAR, MUTED, "center"
+                c, "الشعار", logo_x + logo_size / 2, logo_top + 16, 9.5, FONT_REGULAR, MUTED, "center"
             )
             self._text(
-                c, "LOGO", logo_x + logo_size / 2, top + 36, 7.5, FONT_REGULAR, MUTED, "center"
+                c, "LOGO", logo_x + logo_size / 2, logo_top + 29, 7.5, FONT_REGULAR, MUTED, "center"
             )
 
-        # Brand --------------------------------------------------------------
-        brand_x = logo_x + logo_size + 16
-        self._text(c, "SPACE TV", brand_x, top + 4, 20, FONT_REGULAR, NAVY, "left")
-        self._text(c, "سبيس تڤ", brand_x, top + 30, 12, FONT_BOLD, ACCENT, "left")
+        # Issuing company identity (RTL leading edge, right side).
         company = data.company or {}
-        line_top = top + 46
-        if company.get("company_name"):
-            line_top = self._paragraph(
-                c, company["company_name"], self.right, line_top, self.content_w - 210,
-                9.5, FONT_REGULAR, MUTED, 12, "left",
-            )
-        if company.get("company_subtitle"):
-            line_top = self._paragraph(
-                c, company["company_subtitle"], self.right, line_top, self.content_w - 210,
-                8.5, FONT_REGULAR, MUTED, 11, "left",
-            )
+        name = (company.get("company_name") or "").strip()
+        subtitle = (company.get("company_subtitle") or "").strip()
+        text_right = self.right
+        text_w = self.content_w - logo_size - 28
 
-        # Title + meta (right) ----------------------------------------------
-        self._text(c, data.document_title, self.right, top + 2, 17, FONT_BOLD, NAVY, "right")
-        self._text(
-            c, f"رقم المستند: {data.document_number}",
-            self.right, top + 28, 10, FONT_REGULAR, MUTED, "right",
-        )
-        self._text(
-            c, f"تاريخ التسجيل: {data.registration_date_str}",
-            self.right, top + 44, 10, FONT_REGULAR, MUTED, "right",
-        )
-        self._text(
-            c, f"نوع التوثيق: {data.documentation_type_label}",
-            self.right, top + 60, 10, FONT_REGULAR, MUTED, "right",
-        )
+        y = top
+        if name:
+            self._text(c, "الجهة المُصدِرة", text_right, y, 8, FONT_BOLD, ACCENT, "right")
+            y += 13
+            for line in self._wrap(name, FONT_BOLD, 16, text_w):
+                self._text(c, line, text_right, y, 16, FONT_BOLD, NAVY, "right")
+                y += 21
+        if subtitle:
+            for line in self._wrap(subtitle, FONT_REGULAR, 9.5, text_w):
+                self._text(c, line, text_right, y, 9.5, FONT_REGULAR, MUTED, "right")
+                y += 13
 
-        divider_top = top + logo_size + 14
+        # SPACE TV brand lockup beside the identity block.
+        brand_y = y + 5
+        self._text(c, "سبيس تڤ", text_right, brand_y, 11.5, FONT_BOLD, ACCENT, "right")
+        ar_w = self._measure("سبيس تڤ", FONT_BOLD, 11.5)
+        self._text(c, "SPACE TV", text_right - ar_w - 9, brand_y, 11.5, FONT_BOLD, ACCENT, "right")
+        identity_bottom = brand_y + 15
+
+        header_bottom = max(logo_top + logo_size, identity_bottom)
+        divider_top = header_bottom + 12
         c.setStrokeColor(HexColor(LINE))
         c.setLineWidth(1)
         c.line(self.left, PAGE_H - divider_top, self.right, PAGE_H - divider_top)
-        return divider_top + 16
+
+        # Document title (standalone, centred) with a short accent rule.
+        title_top = divider_top + 16
+        self._text(c, data.document_title, PAGE_W / 2, title_top, 15, FONT_BOLD, NAVY, "center")
+        rule_w = 64
+        c.setStrokeColor(HexColor(ACCENT))
+        c.setLineWidth(2)
+        c.line(
+            PAGE_W / 2 - rule_w / 2,
+            PAGE_H - (title_top + 21),
+            PAGE_W / 2 + rule_w / 2,
+            PAGE_H - (title_top + 21),
+        )
+
+        # Separate metadata card: document number, date, documentation type.
+        meta_top = title_top + 32
+        meta_h = 46
+        c.setFillColor(HexColor(LIGHT))
+        c.setStrokeColor(HexColor(LINE))
+        c.setLineWidth(1)
+        c.roundRect(
+            self.left, PAGE_H - meta_top - meta_h, self.content_w, meta_h, 8, fill=1, stroke=1
+        )
+
+        items = [
+            ("رقم المستند", data.document_number),
+            ("تاريخ التسجيل", data.registration_date_str),
+            ("نوع التوثيق", data.documentation_type_label),
+        ]
+        col_w = self.content_w / len(items)
+        x_edge = self.right
+        for idx, (label, value) in enumerate(items):
+            center_x = x_edge - col_w / 2
+            self._text(c, label, center_x, meta_top + 9, 8.5, FONT_REGULAR, MUTED, "center")
+            self._text(c, value, center_x, meta_top + 24, 10.5, FONT_BOLD, NAVY, "center")
+            x_edge -= col_w
+            if idx < len(items) - 1:
+                c.setStrokeColor(HexColor(LINE))
+                c.setLineWidth(0.7)
+                c.line(
+                    x_edge,
+                    PAGE_H - (meta_top + 9),
+                    x_edge,
+                    PAGE_H - (meta_top + meta_h - 9),
+                )
+
+        return meta_top + meta_h + 18
 
     def _section_title(self, c: canvas.Canvas, title: str, top: float) -> float:
         c.setFillColor(HexColor(ACCENT))
