@@ -1,0 +1,6 @@
+# Development / testing / packaging dependencies
+-r requirements.txt
+pytest>=8.0
+pypdf>=5.0
+pymupdf>=1.24
+pyinstaller>=6.0
